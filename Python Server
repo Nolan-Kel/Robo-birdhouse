@@ -1,0 +1,58 @@
+import io
+import os
+from flask import Flask, request, send_file, abort
+from PIL import Image, ImageOps, ImageEnhance  
+
+app = Flask(__name__)
+
+BASE_DIR = 
+SECRET_KEY = 
+
+TARGET_SIZE = (400, 300)  # (width, height) in pixels
+OUTPUT_PATH = os.path.join(BASE_DIR, "latest.bmp")
+TEMP_PATH = os.path.join(BASE_DIR, "latest_tmp.bmp")
+
+# Low-light / E-Ink lightness tuning
+GAMMA = 0.7       
+BRIGHTNESS = 0.6  
+
+@app.route("/process", methods=["POST"])
+def process_image():
+    if request.headers.get("X-API-Key") != SECRET_KEY:
+        abort(401, description="Unauthorized: Invalid or missing X-API-Key")
+
+    raw_bytes = request.get_data()
+    if not raw_bytes:
+        abort(400, description="No image data received")
+
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+
+        img = ImageOps.exif_transpose(img)
+
+        img = ImageOps.fit(img, TARGET_SIZE, method=Image.Resampling.LANCZOS)
+
+        img = img.convert("L")
+        img = ImageOps.autocontrast(img, cutoff=2)
+        lut = [int(((i / 255.0) ** GAMMA) * 255) for i in range(256)]
+        img = img.point(lut)
+        img = ImageEnhance.Brightness(img).enhance(BRIGHTNESS)
+        img = img.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+
+        img.save(TEMP_PATH, format="BMP")
+        os.replace(TEMP_PATH, OUTPUT_PATH)
+
+        file_size = os.path.getsize(OUTPUT_PATH)
+        return f"OK ({file_size} bytes)", 200
+
+    except Exception as e:
+        abort(400, description=f"Image processing failed: {str(e)}")
+
+@app.route("/latest.bmp", methods=["GET"])
+def get_latest_bmp():
+    if not os.path.exists(OUTPUT_PATH):
+        abort(404, description="No image has been processed yet")
+
+    response = send_file(OUTPUT_PATH, mimetype="image/bmp")
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return response
