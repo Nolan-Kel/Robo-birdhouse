@@ -1,1 +1,43 @@
+function doGet(e) {
+  return ContentService.createTextOutput('doGet Completed');
+}
 
+function doPost(e) {
+  // 1. Use WebSafe decoder to prevent '+' characters from breaking the image
+  // 2. Use e.parameter (singular) to get the string
+  var data = Utilities.base64DecodeWebSafe(e.parameter.data);
+  var myFilename = Utilities.formatDate(new Date(), "EST", "yyyyMMdd_HHmmss") + ".jpg";
+  var blob = Utilities.newBlob(data, e.parameter.mimetype, myFilename);
+
+  // Save the photo to Google Drive
+  var folder, folders = DriveApp.getFoldersByName("BirdCaptures");
+  if (folders.hasNext()) {
+    folder = folders.next();
+  } else {
+    folder = DriveApp.createFolder("BirdCaptures");
+  }
+  var file = folder.createFile(blob);
+
+  // --- NEW: Send raw image bytes to PythonAnywhere for e-ink processing ---
+  var pythonUrl = "https://nolkel1.pythonanywhere.com/process";
+  var options = {
+    method: "post",
+    contentType: "application/octet-stream",
+    headers: {
+      "X-API-Key": "lilsumpin"
+    },
+    payload: data,
+    muteHttpExceptions: true
+  };
+
+  var response = UrlFetchApp.fetch(pythonUrl, options);
+  var statusCode = response.getResponseCode();
+
+  if (statusCode !== 200) {
+    return ContentService.createTextOutput(
+      'Drive Saved, but Python Error (' + statusCode + '): ' + response.getContentText()
+    );
+  }
+
+  return ContentService.createTextOutput('doPost Completed');
+}
